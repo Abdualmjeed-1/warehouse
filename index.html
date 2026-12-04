@@ -283,6 +283,29 @@ button,input,select,textarea{font-family:inherit}
 .pick-item-name{font-size:13.5px;font-weight:600;color:var(--gray-dark);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pick-item-meta{font-size:11px;color:var(--gray);margin-top:2px;font-variant-numeric:tabular-nums}
 
+/* ---------- تعديل الكميات من ملف SOH ---------- */
+.soh-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:12px}
+.soh-stat{background:#F5F7F9;border-radius:10px;padding:8px 4px;text-align:center}
+.soh-stat-num{font-size:16px;font-weight:700;display:block;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--gray-dark)}
+.soh-stat-label{font-size:10px;color:var(--gray);display:block;margin-top:2px}
+.soh-legend{font-size:11.5px;color:var(--gray);line-height:1.6;margin-bottom:4px}
+.soh-group{font-size:12.5px;font-weight:600;color:#374151;margin:14px 0 4px;display:flex;align-items:center;gap:6px}
+.soh-empty{font-size:12px;color:var(--gray);padding:6px 0}
+.soh-line{display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-top:1px solid var(--border)}
+.soh-line-main{flex:1;min-width:0}
+.soh-line-name{font-size:13px;font-weight:600;color:var(--gray-dark);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.soh-line-meta{font-size:10.5px;color:var(--gray);margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.45}
+.soh-line-qty{flex-shrink:0;display:flex;align-items:center;gap:7px;direction:ltr;font-variant-numeric:tabular-nums;font-size:14px;font-weight:700;color:var(--primary);white-space:nowrap}
+.soh-from{font-weight:400;color:var(--gray);text-decoration:line-through;font-size:12.5px}
+.soh-arrow{color:#B0B7C0;font-size:11px;font-weight:400}
+.soh-new{color:var(--primary)}
+.soh-new.is-same{color:var(--gray-dark)}
+.soh-flag{font-size:10px;color:#A55600;background:rgba(255,152,0,.14);border-radius:6px;padding:2px 6px;margin-top:4px;display:inline-block;line-height:1.5}
+.soh-badge{font-size:10px;border-radius:6px;padding:2px 7px;font-weight:600;white-space:nowrap}
+.soh-badge.new{background:rgba(76,175,80,.14);color:#256B2B}
+.soh-badge.bad{background:rgba(244,67,54,.12);color:#B3261E}
+.soh-badge.same{background:#EEF1F4;color:var(--gray)}
+
 /* ---------- Receiving goods ----------
    The button that sits in the header, and the sheet it opens. A delivery
    arrives as a list, so the sheet is a list too: every line puts the arriving
@@ -582,6 +605,16 @@ button,input,select,textarea{font-family:inherit}
       </div>
 
       <div class="card">
+        <div class="card-title">🔄 تعديل الكميات من ملف SOH</div>
+        <span class="form-hint" style="margin-top:0;margin-bottom:10px">عندما يرسل قسم المحاسبة ملف <b>SOH Control</b>، ارفعه هنا فيُقرأ عمود <b>ACT SOH</b> وتُستبدل كمية كل صنف بالرقم الموجود في الملف — <b>استبدال لا إضافة</b>. تُطابق الأصناف بـ<b>رقم الصنف</b>، ويُعرض لك جدول «قبل / بعد» قبل أن يُكتب أي شيء. الصنف الذي في الملف وليس في مخزونك يُنشأ منتجاً جديداً. يقبل <b>xls</b> و<b>xlsx</b> و<b>CSV</b>.</span>
+        <div class="stack">
+          <button class="btn btn-outline btn-block" data-action="soh-import">📤 ارفع ملف SOH</button>
+          <input type="file" id="soh-import-input" accept=".xls,.xlsx,.csv,.txt,.tsv" style="display:none">
+        </div>
+        <span class="form-hint" id="soh-import-hint" style="margin-top:9px"></span>
+      </div>
+
+      <div class="card">
         <div class="card-title">🏷️ اسم المنتج المعروض</div>
         <span class="form-hint" style="margin-top:0;margin-bottom:6px">بأي اسم يظهر المنتج في القوائم وشيت التفاصيل، <b>وفي الطباعة بكل أنواعها</b> (PDF و Excel و CSV).</span>
         <div class="switch-row" style="padding-top:6px">
@@ -875,6 +908,17 @@ button,input,select,textarea{font-family:inherit}
   </div>
 </div>
 
+<!-- SOH review: old quantity against the file's, before anything is written -->
+<div id="soh-modal" class="modal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h2 style="font-size:16.5px">🔄 تعديل الكميات من ملف SOH</h2>
+      <button class="close-btn" data-action="close-modal" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="modal-body" id="soh-review-body"></div>
+  </div>
+</div>
+
 <!-- Article editor (add / edit a row of the accounting list by hand) -->
 <div id="article-modal" class="modal">
   <div class="modal-content">
@@ -999,7 +1043,7 @@ button,input,select,textarea{font-family:inherit}
 'use strict';
 
 /* ===================== Constants ===================== */
-var APP_VERSION = '2.18.0';
+var APP_VERSION = '2.19.0';
 var DB_NAME = 'WarehouseDB';
 /* v4 adds `historyArchive`. The history store is scanned by product on every
    detail view, so letting it grow without limit slowly taxes every open. A
@@ -1055,7 +1099,13 @@ var MAX_IMAGES = 6;
 var UNITS = [
   { id: 'piece',  label: 'Each', step: 1, decimals: 0 },
   { id: 'carton', label: 'pct',  step: 1, decimals: 0 },
-  { id: 'kilo',   label: 'kg',   step: 1, decimals: 2 }
+  /* Three decimals, not two: the accounting export (SOH Control) carries
+     weights in grams — 4.768 kg, 0.002 kg — and a unit that rounds them is a
+     unit that cannot hold the number the department actually counted. The
+     third decimal costs nothing on screen because formatAmount trims trailing
+     zeros: 5 kg still reads "5", and only a weight that really has grams shows
+     them. */
+  { id: 'kilo',   label: 'kg',   step: 1, decimals: 3 }
 ];
 /* "قرام" was retired and folded into the kilo — 500 g is now written 0.5 kg.
    This definition is NOT offered in the unit picker; it exists so a row that
@@ -1462,8 +1512,8 @@ function migrateProductLocations() {
    Two guards, both deliberate:
      - the amount is divided by 1000, never re-entered by hand;
      - a value that rounds to zero is lifted to the smallest amount a kilo can
-       hold (0.01) instead of becoming 0 — a quantity of 0 means "off the shelf"
-       and would silently move the product to the archive.
+       hold (0.001, one gram) instead of becoming 0 — a quantity of 0 means "off
+       the shelf" and would silently move the product to the archive.
 
    Writes a history entry per row, because the number the user sees does change
    and the log is the only place that explains why. */
@@ -1472,7 +1522,7 @@ function migrateGramToKilo() {
     var stale = products.filter(function (p) { return p.unit === 'gram'; });
     if (!stale.length) return 0;
 
-    var MIN_KG = Math.pow(10, -unitInfo('kilo').decimals);   /* 0.01 */
+    var MIN_KG = Math.pow(10, -unitInfo('kilo').decimals);   /* 0.001 = 1 g */
     var jobs = [];
     var clamped = 0;
 
@@ -2451,15 +2501,23 @@ function inflateEntry(entry) {
    other that the test has to be: the number column says so, the name column
    does not. */
 function pickArticleColumns(row) {
-  var no = -1, name = -1;
+  var no = -1, name = -1, qty = -1, unit = -1;
   for (var i = 0; i < row.length; i++) {
     var t = String(row[i] === null || row[i] === undefined ? '' : row[i])
       .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     if (!t) continue;
     if (/^article\s+(no|num|number|code|#)$/.test(t)) { if (no < 0) no = i; }
     else if (/^article\b/.test(t)) { if (name < 0) name = i; }
+    /* The quantity column of the export is `ACT SOH`; the other names are
+       here because the same figure is called something else when the file is
+       re-saved by hand or produced by another system. */
+    else if (/^(act\s*)?soh$/.test(t) ||
+             /^(stock\s*on\s*hand|on\s*hand|balance|qty|quantity|count|physical)$/.test(t)) {
+      if (qty < 0) qty = i;
+    }
+    else if (/^(unit|units|uom|unit\s*of\s*measure)$/.test(t)) { if (unit < 0) unit = i; }
   }
-  return { no: no, name: name };
+  return { no: no, name: name, qty: qty, unit: unit };
 }
 
 /* A number cell has to read back exactly as the papers print it: "141010",
@@ -2474,8 +2532,27 @@ function cellText(v) {
   return String(v).trim();
 }
 
+/* A quantity cell has to come back as a number, and only as a number. The
+   export writes 15.15 and 1; a CSV saved by a machine with another locale
+   writes 15,15 and 1.296,00. Anything that is not a number at all returns
+   null — the caller then reports the row instead of writing a zero over a
+   real quantity. Zero is a legitimate amount, so it is not the "missing" mark. */
+function parseQtyCell(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  var s = String(v).trim().replace(/[\s\u066C\u060C\u00A0]/g, '');
+  if (!s) return null;
+  if (s.indexOf(',') >= 0 && s.indexOf('.') >= 0) s = s.replace(/,/g, '');
+  else s = s.replace(',', '.');
+  s = s.replace(/[^0-9.\-]/g, '');
+  if (!s || s === '-' || s === '.' || s === '-.') return null;
+  var n = Number(s);
+  return isFinite(n) ? n : null;
+}
+
 function emptyArticleResult() {
-  return { rows: [], sheet: '', headerAt: -1, cols: { no: 0, name: 1 }, labels: ['', ''] };
+  return { rows: [], sheet: '', headerAt: -1, cols: { no: 0, name: 1, qty: -1, unit: -1 },
+           labels: ['', '', '', ''] };
 }
 
 function rowsToArticles(rows) {
@@ -2485,13 +2562,17 @@ function rowsToArticles(rows) {
     if (c.no >= 0 && c.name >= 0) { headerAt = i; cols = c; break; }
   }
   /* No headings anywhere — a re-saved file. Fall back to the export's own
-     layout: the number first, the name second. */
-  if (!cols) cols = { no: 0, name: 1 };
+     layout: the number first, the name second. There is no guessing where a
+     quantity lives without a heading, so it stays absent rather than being
+     taken from whichever column happens to hold numbers. */
+  if (!cols) cols = { no: 0, name: 1, qty: -1, unit: -1 };
 
-  var out = [], seen = {}, labels = ['', ''];
+  var out = [], seen = {}, labels = ['', '', '', ''];
   if (headerAt >= 0) {
     var h = rows[headerAt] || [];
-    labels = [cellText(h[cols.no]), cellText(h[cols.name])];
+    labels = [cellText(h[cols.no]), cellText(h[cols.name]),
+              cols.qty >= 0 ? cellText(h[cols.qty]) : '',
+              cols.unit >= 0 ? cellText(h[cols.unit]) : ''];
   }
   for (i = headerAt + 1; i < rows.length; i++) {
     var row = rows[i];
@@ -2502,7 +2583,12 @@ function rowsToArticles(rows) {
        repeated number — a later row must not overwrite an earlier one. */
     if (!no || !article || seen[no] || /^article\b/i.test(no)) continue;
     seen[no] = 1;
-    out.push({ no: no, article: article });
+    out.push({
+      no: no,
+      article: article,
+      qty: cols.qty >= 0 ? parseQtyCell(row[cols.qty]) : null,
+      unit: cols.unit >= 0 ? cellText(row[cols.unit]) : ''
+    });
   }
   return { rows: out, sheet: '', headerAt: headerAt, cols: cols, labels: labels };
 }
@@ -2810,6 +2896,365 @@ function importArticleFile(file) {
     });
   }).catch(function (error) {
     say('⚠️ تعذّر قراءة الملف: ' + esc(error && error.message ? error.message : String(error)));
+  });
+}
+
+/* ===================== تعديل الكميات من ملف SOH =====================
+   The department's `SOH Control.xls` is a snapshot of the shelf: one row per
+   article with the quantity it holds *right now*. Applying it therefore means
+   REPLACING the stored quantity, not adding to it — the number on the paper is
+   the balance, not a delivery. That is the whole difference between this
+   screen and «استلام بضاعة», and getting it wrong would double the stock.
+
+   Nothing is written until the user has seen the old and the new side by side:
+   258 rows silently rewritten is not a change anyone can undo from memory. The
+   plan is built first, shown, and only then committed — in one transaction.
+
+   No new object store and no DB_VERSION bump: this writes products and history
+   and nothing else, so a device already on v7 needs no migration. */
+
+var sohDraft = null;
+
+/* Which of the app's three units a free-text pack description belongs to.
+   "Kilogram" is the only description that can be read with confidence — it
+   names the measure itself. "Each" names a count. Everything else ("Pkt 500
+   gms", "Tin 2.8 Kg", "Bag 25 kg") describes the container, and a container is
+   one piece on the shelf, so it says nothing about whether the number is a
+   count or a weight. That third case is deliberately NOT treated as a
+   mismatch: crying wolf on 160 correct rows would train the user to ignore the
+   warning that matters. */
+function sohUnitKind(text) {
+  var t = String(text || '').trim().toLowerCase();
+  if (/^(kilo|kilogram|kilograms?|kgs?)$/.test(t)) return 'kilo';
+  if (/^(each|pcs?|pieces?|nos?|no\.?|unit)$/.test(t)) return 'count';
+  return 'pack';
+}
+
+function sohUnitFor(text) {
+  return sohUnitKind(text) === 'kilo' ? 'kilo' : DEFAULT_UNIT;
+}
+
+/* Reads the file into the same shape the article import uses, then matches
+   every row against the shelf by article number. A row whose article is not on
+   the shelf is kept as `new` — the user chose to have those created rather
+   than dropped, and they are the rows most likely to be missed. */
+function buildSohPlan(fileRows) {
+  return getAllProducts().then(function (products) {
+    var byNo = {};
+    products.forEach(function (p) {
+      var no = String(p.articleNo || '').trim();
+      if (no && !byNo[no]) byNo[no] = p;
+    });
+
+    var lines = [], seen = {};
+    var stats = { update: 0, same: 0, create: 0, bad: 0, rounded: 0, unitDiff: 0 };
+
+    fileRows.forEach(function (r) {
+      var no = String(r.no || '').trim();
+      if (!no || seen[no]) return;
+      seen[no] = 1;
+
+      var qty = r.qty;
+      if (qty === null || qty === undefined || !isFinite(qty) || qty < 0) {
+        stats.bad++;
+        lines.push({ kind: 'bad', no: no, article: r.article, fileQty: null,
+                     fileUnit: r.unit, flags: ['bad'] });
+        return;
+      }
+
+      var p = byNo[no];
+
+      /* Not on the shelf: create it. The name comes from the file, the unit is
+         inferred from the unit column, and the location is left empty — the
+         file does not know where the item sits, and a made-up location would
+         put a row on a shelf that does not hold it. */
+      if (!p) {
+        var newUnit = sohUnitFor(r.unit);
+        var newQty = roundQty(qty, unitInfo(newUnit).decimals);
+        var newFlags = [];
+        if (Math.abs(newQty - qty) > 1e-9) { newFlags.push('rounded'); stats.rounded++; }
+        stats.create++;
+        lines.push({ kind: 'new', no: no, article: r.article, fileQty: qty,
+                     fileUnit: r.unit, unit: newUnit, oldQty: 0, newQty: newQty,
+                     flags: newFlags });
+        return;
+      }
+
+      var pu = unitOf(p);
+      var oldQty = Number(p.quantity) || 0;
+      var rounded = roundQty(qty, unitInfo(pu).decimals);
+      var flags = [];
+
+      /* The unit stays the product's own. A quantity is only meaningful against
+         the unit it is counted in, so switching the unit because a spreadsheet
+         said so would silently rewrite what the row means. */
+      if (Math.abs(rounded - qty) > 1e-9) { flags.push('rounded'); stats.rounded++; }
+
+      var kind = sohUnitKind(r.unit);
+      if ((kind === 'kilo' && pu !== 'kilo') || (kind === 'count' && pu === 'kilo')) {
+        flags.push('unit');
+        stats.unitDiff++;
+      }
+
+      var same = Math.abs(rounded - oldQty) < 1e-9;
+      if (same) stats.same++; else stats.update++;
+      lines.push({ kind: same ? 'same' : 'update', no: no, article: r.article,
+                   fileQty: qty, fileUnit: r.unit, product: p, unit: pu,
+                   oldQty: oldQty, newQty: rounded, flags: flags });
+    });
+
+    return {
+      lines: lines,
+      stats: stats,
+      fileCount: fileRows.length,
+      known: stats.update + stats.same,
+      unknown: stats.create + stats.bad
+    };
+  });
+}
+
+function sohFlagText(flag) {
+  if (flag === 'rounded') return 'الرقم فيه كسر — قُرِّب لوحدة الصنف';
+  if (flag === 'unit') return 'وحدة الملف تخالف وحدة الصنف';
+  if (flag === 'bad') return 'الكمية غير مقروءة — لن تُكتب';
+  return '';
+}
+
+function sohQtyText(value, unit) {
+  return formatAmount(value, unit);
+}
+
+/* ---- The review screen ----
+   Grouped by what the user has to decide about, not by article number: the
+   rows that will change come first, then the ones that will be created, then
+   the ones that could not be read. "No change" is last and is the longest
+   group, because it is the only one that needs no attention. */
+function renderSohReview() {
+  var host = $('soh-review-body');
+  var plan = sohDraft;
+  if (!host || !plan) return;
+
+  var s = plan.stats;
+  var head = '<div class="soh-summary">' +
+    '<div class="soh-stat"><span class="soh-stat-num">' + s.update + '</span>' +
+      '<span class="soh-stat-label">ستُعدَّل</span></div>' +
+    '<div class="soh-stat"><span class="soh-stat-num">' + s.create + '</span>' +
+      '<span class="soh-stat-label">ستُنشأ</span></div>' +
+    '<div class="soh-stat"><span class="soh-stat-num">' + s.same + '</span>' +
+      '<span class="soh-stat-label">بلا تغيير</span></div>' +
+    '<div class="soh-stat"><span class="soh-stat-num">' + s.bad + '</span>' +
+      '<span class="soh-stat-label">غير مقروءة</span></div>' +
+  '</div>' +
+  '<div class="soh-legend">المشطوب هو الكمية الحالية، والرقم بعد السهم هو الكمية في الملف. ' +
+    'لا يُكتب شيء في المخزون حتى تضغط «طبّق».</div>';
+
+  function group(title, kinds, emptyText) {
+    var rows = plan.lines.filter(function (l) { return kinds.indexOf(l.kind) >= 0; });
+    if (!rows.length) return emptyText ? '<div class="soh-group">' + title + '</div>' +
+      '<div class="soh-empty">' + emptyText + '</div>' : '';
+    /* Anything with a warning floats to the top of its group. A hundred and
+       ninety rows of "changed" is a wall; the four that need a decision must
+       not be somewhere in the middle of it. */
+    rows = rows.slice().sort(function (a, b) {
+      return (b.flags ? b.flags.length : 0) - (a.flags ? a.flags.length : 0);
+    });
+    return '<div class="soh-group">' + title + ' <span class="count-chip">' + rows.length + '</span></div>' +
+      rows.map(sohLineHTML).join('');
+  }
+
+  var flagged = plan.lines.filter(function (l) {
+    return l.flags && l.flags.length && l.kind !== 'bad';
+  }).length;
+
+  var html = head;
+  if (flagged) {
+    html += '<div class="soh-legend" style="color:#A55600;font-weight:600">⚠️ ' +
+      flagged + ' ' + plural(flagged, 'صف يحتاج انتباهك', 'صفان يحتاجان انتباهك', 'صفوف تحتاج انتباهك') +
+      ' — في أعلى كل قائمة.</div>';
+  }
+  html += group('ستُعدَّل', ['update']);
+  html += group('ستُنشأ كمنتجات جديدة', ['new']);
+  html += group('كمية غير مقروءة', ['bad']);
+  html += group('بلا تغيير', ['same']);
+
+  var applicable = s.update + s.create;
+  html += '<div class="stack" style="margin-top:16px">' +
+    '<button class="btn btn-success btn-block" data-action="apply-soh"' +
+      (applicable ? '' : ' disabled style="opacity:.5"') + '>✅ طبّق على المخزون</button>' +
+    '<button class="btn btn-ghost btn-block" data-action="close-modal">إلغاء</button>' +
+  '</div>';
+
+  host.innerHTML = html;
+}
+
+function sohLineHTML(l) {
+  var name = l.article || (l.product && l.product.name) || l.no;
+  var meta = esc(l.no);
+  if (l.unit) meta += ' · ' + esc(unitInfo(l.unit).label);
+  if (l.fileUnit) meta += ' · ' + esc(l.fileUnit);
+
+  var qty;
+  if (l.kind === 'bad') {
+    qty = '<span class="soh-badge bad">—</span>';
+  } else if (l.kind === 'new') {
+    qty = '<span class="soh-new">' + esc(sohQtyText(l.newQty, l.unit)) + '</span>' +
+          '<span class="soh-badge new">جديد</span>';
+  } else if (l.kind === 'same') {
+    qty = '<span class="soh-new is-same">' + esc(sohQtyText(l.oldQty, l.unit)) + '</span>' +
+          '<span class="soh-badge same">كما هو</span>';
+  } else {
+    qty = '<span class="soh-from">' + esc(sohQtyText(l.oldQty, l.unit)) + '</span>' +
+          '<span class="soh-arrow">→</span>' +
+          '<span class="soh-new">' + esc(sohQtyText(l.newQty, l.unit)) + '</span>';
+  }
+
+  var flags = (l.flags || []).filter(function (f) { return f !== 'bad'; })
+    .map(function (f) { return '<span class="soh-flag">⚠️ ' + esc(sohFlagText(f)) + '</span>'; })
+    .join(' ');
+
+  return '<div class="soh-line">' +
+    '<div class="soh-line-main">' +
+      '<div class="soh-line-name">' + esc(name) + '</div>' +
+      '<div class="soh-line-meta">' + meta + '</div>' +
+      (flags ? '<div>' + flags + '</div>' : '') +
+    '</div>' +
+    '<div class="soh-line-qty">' + qty + '</div>' +
+  '</div>';
+}
+
+function openSohReview(plan) {
+  sohDraft = plan;
+  renderSohReview();
+  openModal('soh-modal');
+}
+
+/* ---- Applying it ----
+   One transaction over products and history. A quantity that lands on zero is
+   the archive, exactly as everywhere else in this app — so the flag is cleared
+   or set in the same write, and the row can never sit on a shelf stamped as
+   archived. */
+function applySohPlan() {
+  var plan = sohDraft;
+  if (!plan) return;
+  var todo = plan.lines.filter(function (l) { return l.kind === 'update' || l.kind === 'new'; });
+  if (!todo.length) { showToast('لا يوجد ما يُطبَّق'); return; }
+
+  var msg = 'سيتم تعديل كمية <b>' + plan.stats.update + '</b> صنف وإنشاء <b>' +
+    plan.stats.create + '</b> صنف جديد.\n\nالكمية الحالية ستُستبدل بالرقم في الملف — ' +
+    'وليس تُضاف إليه. هل تريد المتابعة؟';
+  if (!confirm(msg.replace(/<\/?b>/g, ''))) return;
+
+  var now = Date.now();
+  var date = todayISO();
+  var writes = [], entries = [];
+
+  todo.forEach(function (l) {
+    if (l.kind === 'update') {
+      var copy = Object.assign({}, l.product);
+      copy.quantity = l.newQty;
+      if (l.newQty <= 0) {
+        copy.archivedAt = l.product.archivedAt || now;
+        copy.entryDate = '';
+        copy.expiryDate = '';
+      } else {
+        delete copy.archivedAt;
+      }
+      writes.push(copy);
+      entries.push({
+        productId: copy.id,
+        action: 'تعديل كمية من ملف SOH ' + fmtDate(date) + ' — ' +
+          formatQty(l.oldQty, l.unit) + ' ← ' + formatQty(l.newQty, l.unit),
+        oldQty: l.oldQty,
+        newQty: l.newQty,
+        timestamp: now
+      });
+      return;
+    }
+
+    var rec = {
+      id: 'p_' + now + '_' + Math.random().toString(36).slice(2, 7),
+      name: l.article || l.no,
+      quantity: l.newQty,
+      unit: l.unit,
+      entryDate: l.newQty > 0 ? date : '',
+      expiryDate: '',
+      barcode: '',
+      articleNo: l.no,
+      article: articleName(l.no) || l.article || '',
+      notes: '',
+      frozen: false,
+      location: '',
+      images: [],
+      photos: []
+    };
+    if (l.newQty <= 0) rec.archivedAt = now;
+    writes.push(rec);
+    entries.push({
+      productId: rec.id,
+      action: 'إضافة من ملف SOH ' + fmtDate(date) + ' — ' + formatQty(l.newQty, l.unit),
+      oldQty: 0,
+      newQty: l.newQty,
+      timestamp: now
+    });
+  });
+
+  return new Promise(function (resolve, reject) {
+    var transaction = tx(['products', 'history'], 'readwrite');
+    var products = transaction.objectStore('products');
+    var history = transaction.objectStore('history');
+    writes.forEach(function (w) { products.put(w); });
+    entries.forEach(function (e) { history.add(e); });
+    transaction.oncomplete = function () { resolve(); };
+    transaction.onerror = function () { reject(transaction.error); };
+    transaction.onabort = function () { reject(transaction.error); };
+  }).then(function () {
+    invalidateProducts();
+    sohDraft = null;
+    closeModal('soh-modal');
+    renderSohHint('آخر تطبيق: ' + fmtDateTime(now) + ' — عُدِّلت <b>' +
+      plan.stats.update + '</b> كمية وأُنشئ <b>' + plan.stats.create + '</b> صنف.');
+    showToast('تم تعديل ' + plan.stats.update + ' كمية' +
+      (plan.stats.create ? ' وإنشاء ' + plan.stats.create : ''));
+    return refreshAfterReceipt();
+  }).catch(function (error) {
+    console.error(error);
+    showToast('حدث خطأ أثناء تعديل الكميات');
+  });
+}
+
+function renderSohHint(html) {
+  var hint = $('soh-import-hint');
+  if (hint) hint.innerHTML = html;
+}
+
+/* The file picker, the read, and the plan — in that order, and nothing is
+   written until applySohPlan. */
+function importSohFile(file) {
+  renderSohHint('جارٍ قراءة الملف…');
+  return readArticleFile(file).then(function (res) {
+    if (!res.rows.length) {
+      renderSohHint('⚠️ ما لقيت صفوفاً فيها رقم الصنف واسمه في هذا الملف.');
+      showToast('الملف ما فيه أصناف');
+      return;
+    }
+    var withQty = res.rows.filter(function (r) { return r.qty !== null && r.qty !== undefined; });
+    if (!withQty.length) {
+      renderSohHint('⚠️ هذا الملف فيه أرقام أصناف لكن ما فيه عمود كمية. ' +
+        'المتوقع عمود باسم <b>ACT SOH</b> أو <b>Quantity</b> أو <b>Balance</b>.');
+      showToast('ما لقيت عمود كمية');
+      return;
+    }
+    return buildSohPlan(res.rows).then(function (plan) {
+      plan.sheet = res.sheet || '';
+      plan.labels = res.labels;
+      var parts = ['قُرئ <b>' + plan.fileCount + '</b> صفاً من الملف'];
+      if (res.sheet) parts.push('الورقة: ' + esc(res.sheet));
+      if (res.labels[2]) parts.push('عمود الكمية: ' + esc(res.labels[2]));
+      renderSohHint(parts.join(' · '));
+      openSohReview(plan);
+    });
+  }).catch(function (error) {
+    renderSohHint('⚠️ تعذّر قراءة الملف: ' + esc(error && error.message ? error.message : String(error)));
   });
 }
 
@@ -3856,11 +4301,14 @@ function renderFormPhotos() {
 }
 
 /* The amount field follows the unit: kilos take decimals, pieces and cartons do
-   not, and the phone keyboard should match whichever is in use. */
+   not, and the phone keyboard should match whichever is in use. The step is
+   derived from the unit's own precision rather than hard-coded: a kilo now
+   holds three decimals (the accounting export writes grams), and a field that
+   still says "0.01" would reject 4.768 as an invalid step. */
 function applyUnitToForm() {
   var u = unitInfo($('product-unit').value);
   var input = $('product-quantity');
-  input.step = u.decimals ? '0.01' : '1';
+  input.step = u.decimals ? String(1 / Math.pow(10, u.decimals)) : '1';
   input.inputMode = u.decimals ? 'decimal' : 'numeric';
   $('quantity-hint').textContent = u.decimals
     ? 'يقبل كسوراً عشرية — مثال: 2.5'
@@ -9153,6 +9601,11 @@ var ACTIONS = {
     var input = $('article-import-input');
     if (input) { input.value = ''; input.click(); }
   },
+  'soh-import': function () {
+    var input = $('soh-import-input');
+    if (input) { input.value = ''; input.click(); }
+  },
+  'apply-soh': function () { applySohPlan(); },
   'add-article': function () { openArticleEditor('', ''); },
   'edit-article': function (el) {
     var no = String(el.dataset.no || '');
@@ -9381,6 +9834,14 @@ function wireUp() {
   $('article-import-input').addEventListener('change', function () {
     var file = this.files && this.files[0];
     if (file) importArticleFile(file);
+  });
+
+  /* The SOH file. Same picker pattern as the article list, but the file only
+     produces a plan here — applySohPlan is what writes. */
+  $('soh-import-input').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    if (file) importSohFile(file);
+    this.value = '';
   });
 
   /* Filtering the stored list as the user types. No debounce: it is a Map
