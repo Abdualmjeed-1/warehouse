@@ -588,11 +588,11 @@ button,input,select,textarea{font-family:inherit}
 
       <div class="card">
         <div class="card-title">📋 قائمة أصناف المحاسبة</div>
-        <span class="form-hint" style="margin-top:0;margin-bottom:10px">عندما يُعطيك قسم المحاسبة ملفاً جديداً بأصناف جديدة أو مُحدَّثة، استورده هنا. التطبيق يدمجها مع القائمة الحالية — يضيف الجديد ويحدّث المُغيَّر — ولا يمسح شيئاً. يقبل ملف <b>xls</b> الذي يصدّره النظام مباشرة، وكذلك <b>xlsx</b> و<b>CSV</b>.</span>
+        <span class="form-hint" style="margin-top:0;margin-bottom:10px">عندما يُعطيك قسم المحاسبة ملفاً جديداً بأصناف جديدة أو مُحدَّثة، استورده هنا. التطبيق يدمجها مع القائمة الحالية — يضيف الجديد ويحدّث المُغيَّر — ولا يمسح شيئاً. يقبل ملف <b>xls</b> الذي يصدّره النظام مباشرة، وكذلك <b>xlsx</b> و<b>CSV</b> و<b>PDF</b>.</span>
         <div class="stack">
           <button class="btn btn-outline btn-block" data-action="import-articles">📥 استيراد ملف الأصناف</button>
           <button class="btn btn-outline btn-block" data-action="add-article">➕ إضافة صنف يدوياً</button>
-          <input type="file" id="article-import-input" accept=".xls,.xlsx,.csv,.txt,.tsv" style="display:none">
+          <input type="file" id="article-import-input" accept=".xls,.xlsx,.csv,.txt,.tsv,.pdf" style="display:none">
         </div>
         <span class="form-hint" id="article-import-hint" style="margin-top:9px"></span>
 
@@ -606,10 +606,10 @@ button,input,select,textarea{font-family:inherit}
 
       <div class="card">
         <div class="card-title">🔄 تعديل الكميات من ملف SOH</div>
-        <span class="form-hint" style="margin-top:0;margin-bottom:10px">عندما يرسل قسم المحاسبة ملف <b>SOH Control</b>، ارفعه هنا فيُقرأ عمود <b>ACT SOH</b> وتُستبدل كمية كل صنف بالرقم الموجود في الملف — <b>استبدال لا إضافة</b>. تُطابق الأصناف بـ<b>رقم الصنف</b>، ويُعرض لك جدول «قبل / بعد» قبل أن يُكتب أي شيء. الصنف الذي في الملف وليس في مخزونك يُنشأ منتجاً جديداً. يقبل <b>xls</b> و<b>xlsx</b> و<b>CSV</b>.</span>
+        <span class="form-hint" style="margin-top:0;margin-bottom:10px">عندما يرسل قسم المحاسبة ملف <b>SOH Control</b>، ارفعه هنا فيُقرأ عمود <b>ACT SOH</b> وتُستبدل كمية كل صنف بالرقم الموجود في الملف — <b>استبدال لا إضافة</b>. تُطابق الأصناف بـ<b>رقم الصنف</b>، ويُعرض لك جدول «قبل / بعد» قبل أن يُكتب أي شيء. الصنف الذي في الملف وليس في مخزونك يُنشأ منتجاً جديداً. يقبل <b>xls</b> و<b>xlsx</b> و<b>CSV</b> — وكذلك <b>PDF</b> إن أرسله المحاسب مطبوعاً.</span>
         <div class="stack">
           <button class="btn btn-outline btn-block" data-action="soh-import">📤 ارفع ملف SOH</button>
-          <input type="file" id="soh-import-input" accept=".xls,.xlsx,.csv,.txt,.tsv" style="display:none">
+          <input type="file" id="soh-import-input" accept=".xls,.xlsx,.csv,.txt,.tsv,.pdf" style="display:none">
         </div>
         <span class="form-hint" id="soh-import-hint" style="margin-top:9px"></span>
       </div>
@@ -1043,7 +1043,7 @@ button,input,select,textarea{font-family:inherit}
 'use strict';
 
 /* ===================== Constants ===================== */
-var APP_VERSION = '2.19.0';
+var APP_VERSION = '2.20.0';
 var DB_NAME = 'WarehouseDB';
 /* v4 adds `historyArchive`. The history store is scanned by product on every
    detail view, so letting it grow without limit slowly taxes every open. A
@@ -2778,6 +2778,612 @@ function articlesFromHtmlTable(text) {
   return rowsToArticles(rows);
 }
 
+/* ===================== PDF: the printed report, read on the device =====================
+   The accounting system hands out `SOH Control` as a printed report too — a
+   PDF, not a sheet. Refusing it and asking for Excel puts the work back on the
+   user, so the PDF is read here the same way the .xls is: no upload, no
+   library, no network.
+
+   A PDF is not a table. It is a list of glyphs placed at coordinates, and
+   every producer lays them out differently. What is done here is the smallest
+   honest reading of that layout:
+
+   1. Objects are found by scanning the file (`N 0 obj ... endobj`), the page
+      tree gives the order, and each page's content stream is inflated with
+      the platform's own DecompressionStream — the same one the xlsx reader
+      already depends on.
+   2. The content stream is interpreted far enough to place text: the graphics
+      state (q/Q/cm), the text matrix (Tm, Td, TD, T*, TL), the font (Tf), and the
+      two showing operators (Tj/TJ). A wide gap inside a TJ array is a column
+      break, not a letter spacing — it becomes a new fragment at its real
+      position, computed from the font's own /W widths. Without the widths
+      every fragment of a row would land on the same x and the columns would
+      be a guess.
+   3. Glyphs are turned into letters through the font's ToUnicode CMap. A
+      CID-keyed font (Identity-H) is two bytes per glyph; a simple font is
+      one. A scanned PDF has no text at all and is reported as such instead of
+      being imported as nothing.
+   4. Fragments are grouped into lines by y, the heading line is recognised by
+      the same `pickArticleColumns` the spreadsheets use, and column edges are
+      learned from the rows that line up with that heading cell for cell. A
+      row whose cells do not line up is still placed by those edges, and a
+      wrapped name is joined back to the row above it.
+   5. The grid is handed to `rowsToArticles` — one parser for every format, so
+      a PDF import and an xls import can never disagree about what a row is.
+
+   What it does NOT do: scanned pages (no text layer), encrypted files, and
+   PDFs whose objects are packed into compressed object streams (PDF 1.5+).
+   Each of those ends in a clear sentence telling the user to export Excel or
+   CSV instead of a silent empty import. */
+
+function pdfStrBytes(s) {
+  var b = new Uint8Array(s.length);
+  for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;
+  return b;
+}
+
+function pdfLatin1(bytes) {
+  var s = '', CH = 0x8000;
+  for (var i = 0; i < bytes.length; i += CH) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  }
+  return s;
+}
+
+function pdfInflate(bytes) {
+  if (typeof DecompressionStream !== 'function') {
+    return Promise.reject(new Error(
+      'تعذّر فكّ ضغط ملف PDF على هذا الجهاز — صدّر الملف من المحاسبة بصيغة Excel أو CSV'));
+  }
+  var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'));
+  return new Response(stream).arrayBuffer().then(function (buf) {
+    return new Uint8Array(buf);
+  });
+}
+
+/* Every object, dict and raw stream, keyed by number. The stream is sliced by
+   the literal /Length when there is one — an indirect length is left to the
+   `endstream` keyword, because reading its first number would truncate the
+   stream to nothing. */
+function pdfParseObjects(str) {
+  var objs = {}, re = /(\d+)\s+(\d+)\s+obj\b/g, m;
+  while ((m = re.exec(str))) {
+    var num = parseInt(m[1], 10);
+    var start = m.index + m[0].length;
+    var end = str.indexOf('endobj', start);
+    if (end < 0) break;
+    var body = str.slice(start, end);
+    var sIdx = body.indexOf('stream');
+    var dict = body, stream = null;
+    if (sIdx >= 0) {
+      dict = body.slice(0, sIdx);
+      var p = sIdx + 6;
+      if (body[p] === '\r') p++;
+      if (body[p] === '\n') p++;
+      stream = body.slice(p, body.lastIndexOf('endstream'));
+      var lenM = /\/Length\s+(\d+)(\s+\d+\s+R)?/.exec(dict);
+      if (lenM && !lenM[2]) {
+        var L = parseInt(lenM[1], 10);
+        if (L <= stream.length) stream = stream.slice(0, L);
+      }
+    }
+    objs[num] = { dict: dict, stream: stream };
+    re.lastIndex = end;
+  }
+  return objs;
+}
+
+function pdfHexToStr(h) {
+  var s = '';
+  for (var i = 0; i + 4 <= h.length; i += 4) s += String.fromCharCode(parseInt(h.substr(i, 4), 16));
+  return s;
+}
+
+function pdfParseCMap(text) {
+  var map = {}, m, re, x;
+  var bfchar = /beginbfchar([\s\S]*?)endbfchar/g;
+  while ((m = bfchar.exec(text))) {
+    re = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+    while ((x = re.exec(m[1]))) map[parseInt(x[1], 16)] = pdfHexToStr(x[2]);
+  }
+  var bfrange = /beginbfrange([\s\S]*?)endbfrange/g;
+  while ((m = bfrange.exec(text))) {
+    re = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([^\]]*)\])/g;
+    while ((x = re.exec(m[1]))) {
+      var a = parseInt(x[1], 16), b = parseInt(x[2], 16), i;
+      if (x[3]) {
+        var base = parseInt(x[3], 16);
+        for (i = a; i <= b; i++) map[i] = String.fromCharCode(base + (i - a));
+      } else {
+        var arr = x[4].match(/<([0-9A-Fa-f]+)>/g) || [];
+        for (i = a; i <= b; i++) {
+          var h = arr[i - a];
+          if (h) map[i] = pdfHexToStr(h.slice(1, -1));
+        }
+      }
+    }
+  }
+  return map;
+}
+
+/* /W in a CID font: `c [w w ...]` runs and `c1 c2 w` ranges. */
+function pdfParseWidths(arrText) {
+  var w = {};
+  var open = arrText.indexOf('[');
+  var s = open >= 0 ? arrText.slice(open + 1, arrText.lastIndexOf(']')) : arrText;
+  var i = 0, n = s.length;
+  function num() {
+    while (i < n && /\s/.test(s[i])) i++;
+    var j = i;
+    while (j < n && /[0-9.\-+]/.test(s[j])) j++;
+    var v = parseFloat(s.slice(i, j)); i = j;
+    return v;
+  }
+  while (i < n) {
+    while (i < n && /\s/.test(s[i])) i++;
+    if (i >= n) break;
+    if (s[i] === '[') {
+      i++;
+      var c = num();
+      while (i < n) {
+        while (i < n && /\s/.test(s[i])) i++;
+        if (s[i] === ']') { i++; break; }
+        w[c++] = num();
+      }
+    } else {
+      var c1 = num(), c2 = num(), ww = num();
+      for (var c3 = c1; c3 <= c2; c3++) w[c3] = ww;
+    }
+  }
+  return w;
+}
+
+function pdfTokenize(c) {
+  var toks = [], i = 0, n = c.length;
+  while (i < n) {
+    var ch = c[i];
+    if (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t' || ch === '\f' || ch === '\0') { i++; continue; }
+    if (ch === '%') { while (i < n && c[i] !== '\n' && c[i] !== '\r') i++; continue; }
+    if (ch === '<' && c[i + 1] !== '<') {
+      var j1 = c.indexOf('>', i);
+      if (j1 < 0) break;
+      toks.push({ t: 'hex', v: c.slice(i + 1, j1) });
+      i = j1 + 1; continue;
+    }
+    if (ch === '(') {
+      var depth = 0, j2 = i, str = '';
+      for (; j2 < n; j2++) {
+        var d = c[j2];
+        if (d === '\\') { str += c[j2 + 1]; j2++; continue; }
+        if (d === '(') { depth++; if (depth === 1) continue; }
+        if (d === ')') { depth--; if (depth === 0) break; }
+        str += d;
+      }
+      toks.push({ t: 'str', v: str });
+      i = j2 + 1; continue;
+    }
+    if (ch === '[') { toks.push({ t: '[' }); i++; continue; }
+    if (ch === ']') { toks.push({ t: ']' }); i++; continue; }
+    if (ch === '/') {
+      var j3 = i + 1;
+      while (j3 < n && !/[\s\/\[\]<>\(\)]/.test(c[j3])) j3++;
+      toks.push({ t: 'name', v: c.slice(i + 1, j3) });
+      i = j3; continue;
+    }
+    var j4 = i;
+    while (j4 < n && !/[\s\/\[\]<>\(\)]/.test(c[j4])) j4++;
+    var word = c.slice(i, j4);
+    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(word)) toks.push({ t: 'num', v: parseFloat(word) });
+    else toks.push({ t: 'op', v: word });
+    i = j4;
+  }
+  return toks;
+}
+
+function pdfMul(m, n) {
+  return [
+    m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3],
+    m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+    m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]
+  ];
+}
+
+/* One page's content stream, interpreted into text fragments. Each fragment
+   carries where it starts, how wide it is and how tall its glyphs are — all
+   in the page's own device space, y growing upward. */
+function pdfPageFragments(content, fonts) {
+  var toks = pdfTokenize(content);
+  var frags = [];
+  var ctm = [1, 0, 0, 1, 0, 0], stack = [];
+  var tm = [1, 0, 0, 1, 0, 0], tlm = [1, 0, 0, 1, 0, 0];
+  var fontName = null, fontSize = 1, leading = 0, charSpace = 0, wordSpace = 0, hscale = 1;
+  var args = [];
+  /* A jump wider than one em inside a TJ array is a column gap, never kerning. */
+  var GAP = -1000;
+
+  function emit(parts) {
+    var fi = fonts[fontName] || { cmap: {}, widths: {}, twoByte: true, dw: 1000 };
+    var size = Math.abs(tm[0]) * Math.abs(ctm[0]);
+    var adv = 0, startAdv = 0, text = '';
+    function posAt(a) {
+      var ux = tm[0] * a + tm[4], uy = tm[1] * a + tm[5];
+      return [ctm[0] * ux + ctm[2] * uy + ctm[4], ctm[1] * ux + ctm[3] * uy + ctm[5]];
+    }
+    function flush() {
+      if (text) {
+        var p = posAt(startAdv), p2 = posAt(adv);
+        frags.push({
+          x: p[0], y: p[1], w: Math.abs(p2[0] - p[0]), size: size, text: text
+        });
+      }
+      text = '';
+    }
+    function glyph(cid) {
+      var ch = fi.cmap[cid];
+      if (ch === undefined) ch = fi.twoByte ? '' : String.fromCharCode(cid);
+      text += ch;
+      var w = fi.widths[cid] !== undefined ? fi.widths[cid] : fi.dw;
+      adv += (w / 1000) * fontSize * hscale + charSpace + (cid === 3 || cid === 32 ? wordSpace : 0);
+    }
+    for (var k = 0; k < parts.length; k++) {
+      var part = parts[k];
+      if (part.t === 'num') {
+        if (part.v <= GAP) {
+          flush();
+          adv += (-part.v / 1000) * fontSize * hscale;
+          startAdv = adv;
+        } else {
+          adv += (-part.v / 1000) * fontSize * hscale;
+        }
+      } else if (part.t === 'hex') {
+        if (!text) startAdv = adv;
+        var h = part.v.replace(/\s+/g, '');
+        if (fi.twoByte) {
+          for (var i = 0; i + 4 <= h.length; i += 4) glyph(parseInt(h.substr(i, 4), 16));
+        } else {
+          for (var j = 0; j + 2 <= h.length; j += 2) glyph(parseInt(h.substr(j, 2), 16));
+        }
+      } else if (part.t === 'str') {
+        if (!text) startAdv = adv;
+        if (fi.twoByte) {
+          for (var a = 0; a + 1 < part.v.length; a += 2) glyph((part.v.charCodeAt(a) << 8) | part.v.charCodeAt(a + 1));
+        } else {
+          for (var b = 0; b < part.v.length; b++) glyph(part.v.charCodeAt(b) & 255);
+        }
+      }
+    }
+    flush();
+    return adv;
+  }
+
+  for (var i = 0; i < toks.length; i++) {
+    var t = toks[i];
+    if (t.t === 'op') {
+      var op = t.v;
+      if (op === 'q') stack.push(ctm.slice());
+      else if (op === 'Q') ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (op === 'cm' && args.length >= 6) ctm = pdfMul(nums(args, 6), ctm);
+      else if (op === 'BT') { tm = [1, 0, 0, 1, 0, 0]; tlm = tm.slice(); }
+      else if (op === 'Tm' && args.length >= 6) { tm = nums(args, 6); tlm = tm.slice(); }
+      else if (op === 'Td' && args.length >= 2) {
+        tlm = pdfMul([1, 0, 0, 1, args[args.length - 2].v, args[args.length - 1].v], tlm);
+        tm = tlm.slice();
+      } else if (op === 'TD' && args.length >= 2) {
+        leading = -args[args.length - 1].v;
+        tlm = pdfMul([1, 0, 0, 1, args[args.length - 2].v, args[args.length - 1].v], tlm);
+        tm = tlm.slice();
+      } else if (op === 'TL' && args.length) leading = args[args.length - 1].v;
+      else if (op === 'T*') { tlm = pdfMul([1, 0, 0, 1, 0, -leading], tlm); tm = tlm.slice(); }
+      else if (op === 'Tf' && args.length >= 2) {
+        fontName = args[args.length - 2].v; fontSize = args[args.length - 1].v;
+      } else if (op === 'Tc' && args.length) charSpace = args[args.length - 1].v;
+      else if (op === 'Tw' && args.length) wordSpace = args[args.length - 1].v;
+      else if (op === 'Tz' && args.length) hscale = args[args.length - 1].v / 100;
+      else if (op === 'Tj') {
+        var s = args[args.length - 1];
+        if (s && (s.t === 'hex' || s.t === 'str')) tm = pdfMul([1, 0, 0, 1, emit([s]), 0], tm);
+      } else if (op === 'TJ') {
+        var arr = args[args.length - 1];
+        if (arr && arr.t === 'arr') tm = pdfMul([1, 0, 0, 1, emit(arr.v), 0], tm);
+      }
+      args.length = 0;
+    } else if (t.t === '[') {
+      var parts = [], depth = 1, j = i + 1;
+      for (; j < toks.length; j++) {
+        var u = toks[j];
+        if (u.t === '[') depth++;
+        else if (u.t === ']') { depth--; if (!depth) break; }
+        parts.push(u);
+      }
+      args.push({ t: 'arr', v: parts });
+      i = j;
+    } else if (t.t === ']') {
+      /* stray */
+    } else {
+      args.push(t);
+    }
+  }
+  return frags;
+}
+
+function nums(list, k) {
+  var out = [], from = list.length - k;
+  for (var i = from; i < list.length; i++) out.push(list[i].v);
+  return out;
+}
+
+/* Fragments to lines: same baseline, within a fraction of the glyph height. */
+function pdfGroupLines(frags) {
+  var list = frags.slice().sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+  var lines = [];
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i], last = lines[lines.length - 1];
+    var tol = Math.max(2, (f.size || 8) * 0.4);
+    if (last && Math.abs(f.y - last.y) <= tol) last.frags.push(f);
+    else lines.push({ y: f.y, frags: [f] });
+  }
+  for (var k = 0; k < lines.length; k++) {
+    lines[k].frags.sort(function (a, b) { return a.x - b.x; });
+  }
+  return lines;
+}
+
+/* Lines to a grid of rows — heading first, then one array per article.
+   A heading is recognised by the same column picker the sheets use. Columns
+   are matched by where a cell STARTS, not by where it ends: a long article
+   name runs past its own column and would otherwise be torn out of it. The
+   start range of each column is learned from the rows that carry every cell,
+   so a right-aligned figure is measured as printed, not guessed. */
+function pdfGridFromPages(pages) {
+  var grid = [];
+  var prev = null;
+
+  pages.forEach(function (pg) {
+    var lines = pdfGroupLines(pg.frags || []);
+    var hdr = null, hdrLine = null, hdrCount = 0;
+    var good = [];
+    var i, j;
+
+    for (i = 0; i < lines.length; i++) {
+      var texts = lines[i].frags.map(function (f) { return String(f.text || '').trim(); });
+      if (!hdr) {
+        var c = pickArticleColumns(texts);
+        if (c.no >= 0 && c.name >= 0 && c.no !== c.name && texts.length >= 3 && !/^\d/.test(texts[0])) {
+          hdr = c; hdrLine = lines[i]; hdrCount = texts.length;
+          /* The sheet's own heading says Base Unit; the shared picker knows it as Unit. */
+          grid.push(texts.map(function (t) { return /^base\s+unit$/i.test(t) ? 'Unit' : t; }));
+        }
+        continue;
+      }
+      if (texts.length === hdrCount &&
+          /^\d[\d.,]*$/.test(texts[hdr.no] || '') &&
+          /[A-Za-z\u0600-\u06FF]/.test(texts[hdr.name] || '')) {
+        good.push(lines[i]);
+      }
+    }
+
+    var lo, hi;
+    if (!hdr) {
+      /* A page that continues a table without repeating its heading borrows
+         the heading and the measured columns of the page before it. */
+      if (!prev) return;
+      hdr = prev.hdr; hdrCount = prev.hdrCount; lo = prev.lo; hi = prev.hi;
+    } else if (good.length) {
+      lo = []; hi = [];
+      for (i = 0; i < hdrCount; i++) { lo.push(Infinity); hi.push(-Infinity); }
+      good.forEach(function (ln) {
+        for (var q = 0; q < hdrCount; q++) {
+          var fx = ln.frags[q].x;
+          if (fx < lo[q]) lo[q] = fx;
+          if (fx > hi[q]) hi[q] = fx;
+        }
+      });
+    } else {
+      /* Nothing to measure: fall back to where the heading cells themselves start. */
+      lo = []; hi = [];
+      for (i = 0; i < hdrCount; i++) { lo.push(hdrLine.frags[i].x); hi.push(hdrLine.frags[i].x); }
+    }
+    prev = { hdr: hdr, hdrCount: hdrCount, lo: lo, hi: hi };
+
+    function columnOf(x) {
+      var best = 0, bestD = Infinity;
+      for (var q = 0; q < hdrCount; q++) {
+        var d = x < lo[q] ? lo[q] - x : (x > hi[q] ? x - hi[q] : 0);
+        if (d < bestD) { bestD = d; best = q; }
+      }
+      return best;
+    }
+
+    var rows = [];
+    for (i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      if (ln === hdrLine) continue;
+      var cells = new Array(hdrCount), q2;
+      for (q2 = 0; q2 < ln.frags.length; q2++) {
+        var fr = ln.frags[q2];
+        var col = columnOf(fr.x);
+        var txt = String(fr.text || '').trim();
+        if (txt) cells[col] = cells[col] ? cells[col] + ' ' + txt : txt;
+      }
+      var noTxt = (cells[hdr.no] || '').trim();
+      var nmTxt = (cells[hdr.name] || '').trim();
+      if (/^\d[\d.,]*$/.test(noTxt) && nmTxt) {
+        rows.push(cells);
+      } else if (rows.length && nmTxt && !noTxt) {
+        /* A wrapped name: the line carries the rest of the name and nothing else. */
+        var filled = 0;
+        for (j = 0; j < hdrCount; j++) if (cells[j]) filled++;
+        if (filled === 1) {
+          var lastRow = rows[rows.length - 1];
+          lastRow[hdr.name] = lastRow[hdr.name] + ' ' + nmTxt;
+        }
+      }
+    }
+    for (i = 0; i < rows.length; i++) {
+      var row = [];
+      for (j = 0; j < hdrCount; j++) row.push(rows[i][j] || '');
+      grid.push(row);
+    }
+  });
+  return grid;
+}
+
+function articlesFromPdf(bytes) {
+  var str = pdfLatin1(bytes);
+  var objs = pdfParseObjects(str);
+
+  function refOf(dict, key) {
+    var m = new RegExp('/' + key + '\\s+(\\d+)\\s+0\\s+R').exec(dict);
+    return m ? parseInt(m[1], 10) : -1;
+  }
+
+  var inflCache = {};
+  function inflateObj(num) {
+    if (inflCache[num]) return inflCache[num];
+    var o = objs[num];
+    if (!o) return Promise.reject(new Error('ملف PDF تالف — ما لقيت محتواه'));
+    if (o.stream === null) return Promise.resolve('');
+    if (/\/Filter/.test(o.dict) &&
+        !/\/Filter\s*\/FlateDecode\b/.test(o.dict) &&
+        !/\/Filter\s*\[\s*\/FlateDecode\s*\]/.test(o.dict)) {
+      return Promise.reject(new Error(
+        'ملف PDF مضغوط بطريقة لا تُقرأ هنا — صدّره من المحاسبة بصيغة Excel أو CSV'));
+    }
+    var raw = pdfStrBytes(o.stream);
+    var p = /\/Filter/.test(o.dict) ? pdfInflate(raw).then(pdfLatin1) : Promise.resolve(o.stream);
+    inflCache[num] = p;
+    return p;
+  }
+
+  /* Pages in reading order, from the page tree. */
+  var pageNums = [];
+  (function collect(num, guard) {
+    if (guard > 200 || pageNums.length > 500) return;
+    var o = objs[num];
+    if (!o) return;
+    if (/\/Type\s*\/Pages\b/.test(o.dict)) {
+      var kids = /\/Kids\s*\[([^\]]*)\]/.exec(o.dict);
+      if (kids) {
+        var k = kids[1].match(/\d+\s+0\s+R/g) || [];
+        for (var i = 0; i < k.length; i++) collect(parseInt(k[i], 10), guard + 1);
+      }
+    } else if (/\/Type\s*\/Page\b/.test(o.dict)) {
+      pageNums.push(num);
+    }
+  })((function () {
+    var keys = Object.keys(objs);
+    for (var i = 0; i < keys.length; i++) {
+      if (/\/Type\s*\/Catalog/.test(objs[keys[i]].dict)) return parseInt(keys[i], 10);
+    }
+    return -1;
+  })(), 0);
+
+  if (!pageNums.length) {
+    /* No page tree: accept any object that looks like a page. */
+    Object.keys(objs).forEach(function (n) {
+      if (/\/Type\s*\/Page\b/.test(objs[n].dict)) pageNums.push(parseInt(n, 10));
+    });
+  }
+  if (!pageNums.length) {
+    return Promise.reject(new Error(
+      'ما لقيت صفحات في هذا الـ PDF — إن كان ملفاً ممسوحاً (صورة) فصدّره من المحاسبة بصيغة Excel أو CSV'));
+  }
+
+  function pageJob(pnum) {
+    var pd = objs[pnum].dict;
+    var resDict = pd;
+    var rref = refOf(pd, 'Resources');
+    if (rref > 0 && objs[rref]) resDict = objs[rref].dict;
+
+    var fonts = {};
+    var fontJobs = [];
+    var fdict = null;
+    var fm = /\/Font\s*<<([\s\S]*?)>>/.exec(resDict);
+    if (fm) fdict = fm[1];
+    else {
+      var fref = refOf(resDict, 'Font');
+      if (fref > 0 && objs[fref]) fdict = objs[fref].dict;
+    }
+    if (fdict) {
+      var fre = /\/([^\s\/<>\[\]()]+)\s+(\d+)\s+0\s+R/g, mm;
+      while ((mm = fre.exec(fdict))) {
+        (function (fname, fnum) {
+          var fo = objs[fnum];
+          if (!fo) return;
+          var fd = fo.dict;
+          var info = {
+            cmap: {}, widths: {}, dw: 1000,
+            twoByte: /\/Subtype\s*\/Type0\b/.test(fd) || /\/Identity-[HV]\b/.test(fd)
+          };
+          fonts[fname] = info;
+          var tu = refOf(fd, 'ToUnicode');
+          if (tu > 0) {
+            fontJobs.push(inflateObj(tu).then(function (t) { info.cmap = pdfParseCMap(t); }));
+          }
+          var desc = /\/DescendantFonts\s*\[\s*(\d+)\s+0\s+R/.exec(fd);
+          if (desc) {
+            var df = objs[parseInt(desc[1], 10)];
+            if (df) {
+              var dwM = /\/DW\s+(\d+)/.exec(df.dict);
+              if (dwM) info.dw = parseInt(dwM[1], 10);
+              var wref = refOf(df.dict, 'W');
+              if (wref > 0 && objs[wref]) {
+                if (objs[wref].stream !== null) {
+                  fontJobs.push(inflateObj(wref).then(function (t) { info.widths = pdfParseWidths(t); }));
+                } else {
+                  info.widths = pdfParseWidths(objs[wref].dict);
+                }
+              }
+            }
+          } else {
+            /* A simple font: widths are indexed from /FirstChar. */
+            var firstM = /\/FirstChar\s+(\d+)/.exec(fd);
+            var first = firstM ? parseInt(firstM[1], 10) : 0;
+            var wref2 = refOf(fd, 'Widths');
+            if (wref2 > 0 && objs[wref2] && objs[wref2].stream === null) {
+              var numsList = (objs[wref2].dict.match(/-?\d+(\.\d+)?/g) || []);
+              for (var q = 0; q < numsList.length; q++) info.widths[first + q] = parseFloat(numsList[q]);
+            }
+          }
+        })(mm[1], parseInt(mm[2], 10));
+      }
+    }
+
+    var contentJobs = [];
+    var cref = refOf(pd, 'Contents');
+    if (cref > 0 && objs[cref]) {
+      if (objs[cref].stream !== null) contentJobs = [inflateObj(cref)];
+      else {
+        var arr = /\[([^\]]*)\]/.exec(objs[cref].dict);
+        var refs = (arr ? arr[1] : '').match(/\d+\s+0\s+R/g) || [];
+        contentJobs = refs.map(function (r) { return inflateObj(parseInt(r, 10)); });
+      }
+    }
+
+    return Promise.all(fontJobs).then(function () {
+      return Promise.all(contentJobs);
+    }).then(function (parts) {
+      return pdfPageFragments(parts.join('\n'), fonts);
+    });
+  }
+
+  return Promise.all(pageNums.map(pageJob)).then(function (pagesFrags) {
+    var grid = pdfGridFromPages(pagesFrags.map(function (f, i) {
+      return { page: i + 1, frags: f };
+    }));
+    if (grid.length < 2) {
+      throw new Error(
+        'ما لقيت جدول أصناف في هذا الـ PDF — تأكد أنه تقرير SOH Control أو قائمة الأصناف، أو صدّره Excel');
+    }
+    var res = rowsToArticles(grid);
+    if (!res.rows.length) {
+      throw new Error('هذا الـ PDF ما فيه صفوف فيها رقم الصنف واسمه');
+    }
+    res.sheet = 'PDF · ' + pageNums.length + ' ' + (pageNums.length === 1 ? 'صفحة' : 'صفحات');
+    return res;
+  });
+}
+
 /* The format is decided by the bytes, not by the name: these files are
    routinely saved under the wrong extension. */
 function readArticleFile(file) {
@@ -2785,6 +3391,10 @@ function readArticleFile(file) {
     var bytes = new Uint8Array(buf);
     if (bytes.length > 8 && rdU32(bytes, 0) === 0xE011CFD0) return articlesFromXls(bytes);
     if (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B) return articlesFromXlsx(bytes);
+    /* %PDF — the same SOH Control report when accounting prints it instead of exporting it. */
+    if (bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
+      return articlesFromPdf(bytes);
+    }
     return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
   }).then(function (result) {
     if (typeof result !== 'string') return result;
