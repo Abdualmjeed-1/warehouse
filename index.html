@@ -1043,7 +1043,7 @@ button,input,select,textarea{font-family:inherit}
 'use strict';
 
 /* ===================== Constants ===================== */
-var APP_VERSION = '2.20.0';
+var APP_VERSION = '2.20.1';
 var DB_NAME = 'WarehouseDB';
 /* v4 adds `historyArchive`. The history store is scanned by product on every
    detail view, so letting it grow without limit slowly taxes every open. A
@@ -2506,7 +2506,7 @@ function pickArticleColumns(row) {
     var t = String(row[i] === null || row[i] === undefined ? '' : row[i])
       .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     if (!t) continue;
-    if (/^article\s+(no|num|number|code|#)$/.test(t)) { if (no < 0) no = i; }
+    if (/^(article|art|item)\s+(no|num|number|code|#)$/.test(t)) { if (no < 0) no = i; }
     else if (/^article\b/.test(t)) { if (name < 0) name = i; }
     /* The quantity column of the export is `ACT SOH`; the other names are
        here because the same figure is called something else when the file is
@@ -2581,7 +2581,7 @@ function rowsToArticles(rows) {
     var article = cellText(row[cols.name]);
     /* Skips the heading itself when the headings were not recognised, and any
        repeated number — a later row must not overwrite an earlier one. */
-    if (!no || !article || seen[no] || /^article\b/i.test(no)) continue;
+    if (!no || !article || seen[no] || /^(article\b|art\s+no\b|item\s+no\b)/i.test(no)) continue;
     seen[no] = 1;
     out.push({
       no: no,
@@ -3150,8 +3150,11 @@ function pdfGridFromPages(pages) {
         var c = pickArticleColumns(texts);
         if (c.no >= 0 && c.name >= 0 && c.no !== c.name && texts.length >= 3 && !/^\d/.test(texts[0])) {
           hdr = c; hdrLine = lines[i]; hdrCount = texts.length;
-          /* The sheet's own heading says Base Unit; the shared picker knows it as Unit. */
-          grid.push(texts.map(function (t) { return /^base\s+unit$/i.test(t) ? 'Unit' : t; }));
+          /* The sheet's own heading says Base Unit; the shared picker knows it as Unit.
+             A report repeats the heading on every page — it is kept once. */
+          if (!grid.length) {
+            grid.push(texts.map(function (t) { return /^base\s+unit$/i.test(t) ? 'Unit' : t; }));
+          }
         }
         continue;
       }
@@ -3162,12 +3165,12 @@ function pdfGridFromPages(pages) {
       }
     }
 
-    var lo, hi;
+    var lo, hi, anchors = null;
     if (!hdr) {
       /* A page that continues a table without repeating its heading borrows
          the heading and the measured columns of the page before it. */
       if (!prev) return;
-      hdr = prev.hdr; hdrCount = prev.hdrCount; lo = prev.lo; hi = prev.hi;
+      hdr = prev.hdr; hdrCount = prev.hdrCount; lo = prev.lo; hi = prev.hi; anchors = prev.anchors;
     } else if (good.length) {
       lo = []; hi = [];
       for (i = 0; i < hdrCount; i++) { lo.push(Infinity); hi.push(-Infinity); }
@@ -3179,11 +3182,17 @@ function pdfGridFromPages(pages) {
         }
       });
     } else {
-      /* Nothing to measure: fall back to where the heading cells themselves start. */
-      lo = []; hi = [];
-      for (i = 0; i < hdrCount; i++) { lo.push(hdrLine.frags[i].x); hi.push(hdrLine.frags[i].x); }
+      /* No row carries every cell — the printed report simply leaves some
+         columns empty (Min SOH, Max SOH ...), so there is nothing to measure
+         from full rows. Anchor each column on its heading cell and place the
+         cells of every row left to right, each in the next column whose
+         heading is nearest. Order is what keeps a long name from sliding
+         into the number column and a right-aligned figure from sliding into
+         the column before it. */
+      anchors = [];
+      for (i = 0; i < hdrCount; i++) anchors.push(hdrLine.frags[i].x + (hdrLine.frags[i].w || 0) / 2);
     }
-    prev = { hdr: hdr, hdrCount: hdrCount, lo: lo, hi: hi };
+    prev = { hdr: hdr, hdrCount: hdrCount, lo: lo, hi: hi, anchors: anchors };
 
     function columnOf(x) {
       var best = 0, bestD = Infinity;
@@ -3198,12 +3207,24 @@ function pdfGridFromPages(pages) {
     for (i = 0; i < lines.length; i++) {
       var ln = lines[i];
       if (ln === hdrLine) continue;
-      var cells = new Array(hdrCount), q2;
+      var cells = new Array(hdrCount), q2, last = -1;
       for (q2 = 0; q2 < ln.frags.length; q2++) {
         var fr = ln.frags[q2];
-        var col = columnOf(fr.x);
         var txt = String(fr.text || '').trim();
-        if (txt) cells[col] = cells[col] ? cells[col] + ' ' + txt : txt;
+        if (!txt) continue;
+        var col;
+        if (anchors) {
+          col = Math.min(last + 1, hdrCount - 1);
+          var bestD2 = Infinity;
+          for (var q3 = last + 1; q3 < hdrCount; q3++) {
+            var d2 = Math.abs(fr.x - anchors[q3]);
+            if (d2 < bestD2) { bestD2 = d2; col = q3; }
+          }
+          last = col;
+        } else {
+          col = columnOf(fr.x);
+        }
+        cells[col] = cells[col] ? cells[col] + ' ' + txt : txt;
       }
       var noTxt = (cells[hdr.no] || '').trim();
       var nmTxt = (cells[hdr.name] || '').trim();
@@ -3321,19 +3342,24 @@ function articlesFromPdf(bytes) {
             fontJobs.push(inflateObj(tu).then(function (t) { info.cmap = pdfParseCMap(t); }));
           }
           var desc = /\/DescendantFonts\s*\[\s*(\d+)\s+0\s+R/.exec(fd);
-          if (desc) {
-            var df = objs[parseInt(desc[1], 10)];
-            if (df) {
-              var dwM = /\/DW\s+(\d+)/.exec(df.dict);
-              if (dwM) info.dw = parseInt(dwM[1], 10);
-              var wref = refOf(df.dict, 'W');
-              if (wref > 0 && objs[wref]) {
-                if (objs[wref].stream !== null) {
-                  fontJobs.push(inflateObj(wref).then(function (t) { info.widths = pdfParseWidths(t); }));
-                } else {
-                  info.widths = pdfParseWidths(objs[wref].dict);
-                }
+          /* The descendant font may sit inline inside the font dict:
+             /DescendantFonts [ << /W 9 0 R ... >> ] — then the outer dict
+             itself carries /DW and /W, so read them from there. */
+          var dfDict = null;
+          if (desc) { var df = objs[parseInt(desc[1], 10)]; if (df) dfDict = df.dict; }
+          else if (/\/DescendantFonts\s*\[\s*<</.test(fd)) dfDict = fd;
+          if (dfDict) {
+            var dwM = /\/DW\s+(\d+)/.exec(dfDict);
+            if (dwM) info.dw = parseInt(dwM[1], 10);
+            var wref = refOf(dfDict, 'W');
+            if (wref > 0 && objs[wref]) {
+              if (objs[wref].stream !== null) {
+                fontJobs.push(inflateObj(wref).then(function (t) { info.widths = pdfParseWidths(t); }));
+              } else {
+                info.widths = pdfParseWidths(objs[wref].dict);
               }
+            } else if (/\/W\s*\[/.test(dfDict)) {
+              info.widths = pdfParseWidths(dfDict.slice(dfDict.indexOf('/W')));
             }
           } else {
             /* A simple font: widths are indexed from /FirstChar. */
@@ -3357,6 +3383,14 @@ function articlesFromPdf(bytes) {
         var arr = /\[([^\]]*)\]/.exec(objs[cref].dict);
         var refs = (arr ? arr[1] : '').match(/\d+\s+0\s+R/g) || [];
         contentJobs = refs.map(function (r) { return inflateObj(parseInt(r, 10)); });
+      }
+    } else {
+      /* Some producers write the array inline: /Contents [ 20 0 R ] — one
+         stream per element, in the order printed. */
+      var cin = /\/Contents\s*\[([^\]]*)\]/.exec(pd);
+      if (cin) {
+        var refsIn = cin[1].match(/\d+\s+0\s+R/g) || [];
+        contentJobs = refsIn.map(function (r) { return inflateObj(parseInt(r, 10)); });
       }
     }
 
